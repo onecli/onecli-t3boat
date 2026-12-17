@@ -438,11 +438,19 @@ async fn get_onecli(ui: State<'_, Ui>) -> Res<OnecliView> {
     Ok(ui.app()?.onecli().await)
 }
 
-/// Runs OneCLI's browser sign-in and opens its page; resolves once the user confirmed there (the
-/// CLI waits five minutes). `UiState.onecliSignIn` has the code that page must show meanwhile.
+/// Runs OneCLI's browser sign-in and opens its page; resolves true once the user confirmed there
+/// (the CLI waits five minutes), false when cancelled. `UiState.onecliSignIn` has the code that
+/// page must show meanwhile.
 #[tauri::command]
-async fn sign_in_onecli(ui: State<'_, Ui>) -> Res {
+async fn sign_in_onecli(ui: State<'_, Ui>) -> Res<bool> {
     ui.app()?.sign_in_onecli().await.map_err(onecli_err)
+}
+
+/// Gives up the OneCLI sign-in that waits in the browser: its command resolves false.
+#[tauri::command]
+fn cancel_onecli_sign_in(ui: State<'_, Ui>) -> Res {
+    ui.app()?.cancel_onecli_sign_in();
+    Ok(())
 }
 
 /// Connects OneCLI on `vault` (its id; none: the only one the sign-in reaches).
@@ -689,6 +697,7 @@ pub fn run() {
             add_mcp,
             get_onecli,
             sign_in_onecli,
+            cancel_onecli_sign_in,
             connect_onecli,
             disconnect_onecli,
             use_onecli,

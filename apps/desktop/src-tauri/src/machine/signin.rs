@@ -87,9 +87,9 @@ impl MachineRuntime {
     }
 
     /// Has T3 check its agents' sign-in again, which it tells T3 Code; the recorded config learns
-    /// it too.
-    pub async fn refresh_agents(&self) -> Result<()> {
-        let result = upstream::call(
+    /// it too. Returns its providers as T3 lists them.
+    pub async fn refresh_agents(&self) -> Result<serde_json::Value> {
+        let mut result = upstream::call(
             &self.upstream_url(),
             &self.upstream_token(),
             "server.refreshProviders",
@@ -98,7 +98,7 @@ impl MachineRuntime {
         .await?;
         self.cache.lock().unwrap().fold_providers(&result["providers"]);
         self.save_cache();
-        Ok(())
+        Ok(result["providers"].take())
     }
 
     /// Opens the login's page, with its callback forwarded here, and waits for the approval.

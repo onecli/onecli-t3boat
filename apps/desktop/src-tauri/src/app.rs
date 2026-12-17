@@ -229,6 +229,8 @@ pub struct App {
     onecli_signing_in: tokio::sync::Mutex<()>,
     /// Its page and code, while it waits to be confirmed.
     onecli_sign_in: Mutex<Option<onecli::SignIn>>,
+    /// The user gave it up.
+    onecli_sign_in_cancel: Notify,
 }
 
 impl App {
@@ -280,6 +282,7 @@ impl App {
             power_poll: Notify::new(),
             onecli_signing_in: tokio::sync::Mutex::new(()),
             onecli_sign_in: Mutex::new(None),
+            onecli_sign_in_cancel: Notify::new(),
         });
         for record in state.machines {
             app.spawn(app.runtime(record));
@@ -1026,11 +1029,12 @@ impl App {
         self.shared.changed();
     }
 
-    /// Runs OneCLI's browser sign-in: opens its page and resolves once the user confirmed there,
-    /// which the CLI waits five minutes for. Meanwhile `onecli_sign_in` has the code that page
-    /// must show. Only for a CLI that is signed out: signing in again would replace the device
-    /// key the user already has. The key it asks for may only start agent sessions.
-    pub async fn sign_in_onecli(&self) -> Result<()> {
+    /// Runs OneCLI's browser sign-in: opens its page and resolves true once the user confirmed
+    /// there, which the CLI waits five minutes for, or false when it was cancelled. Meanwhile
+    /// `onecli_sign_in` has the code that page must show. Only for a CLI that is signed out:
+    /// signing in again would replace the device key the user already has. The key it asks for
+    /// may only start agent sessions.
+    pub async fn sign_in_onecli(&self) -> Result<bool> {
         let Ok(_one) = self.onecli_signing_in.try_lock() else {
             bail!("a OneCLI sign-in already waits in the browser");
         };
@@ -1053,7 +1057,16 @@ impl App {
         *self.onecli_sign_in.lock().unwrap() = Some(sign_in);
         let _shown = Shown(self);
         self.shared.changed();
-        pending.wait().await
+        // Cancelled, the CLI that waits goes with its call.
+        tokio::select! {
+            confirmed = pending.wait() => confirmed.map(|()| true),
+            _ = self.onecli_sign_in_cancel.notified() => Ok(false),
+        }
+    }
+
+    /// Gives up the sign-in that waits in the browser: its call resolves false.
+    pub fn cancel_onecli_sign_in(&self) {
+        self.onecli_sign_in_cancel.notify_waiters();
     }
 
     /// The sign-in that waits to be confirmed in the browser.

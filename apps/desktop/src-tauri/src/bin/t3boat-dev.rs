@@ -2,7 +2,7 @@
 //! Reads commands from stdin: list | create <name> [size] [no-onecli] | pair <id> | wake <id> |
 //! sleep <id> | keep <id> [minutes] (keep awake; none: until stopped, 0 ends it) | connect <id> |
 //! delete <id> | costs | agents <id> (its agents' sign-in, asked of T3 now) |
-//! onecli [signin | connect [vault] | disconnect | use <id> | leave <id>]
+//! onecli [signin | cancel | connect [vault] | disconnect | use <id> | leave <id>]
 
 use std::sync::Arc;
 use t3boat_lib::app::{self, App, Setup};
@@ -64,9 +64,10 @@ async fn command(app: &Arc<App>, words: &[String]) -> anyhow::Result<()> {
         }
         Some("agents") => {
             let m = app.machine(&arg(1))?;
-            m.refresh_agents().await?;
-            for a in m.cache.lock().unwrap().agents() {
-                println!("AGENT {} {} {}", m.id(), a.instance_id, a.status);
+            let providers = m.refresh_agents().await?;
+            for p in providers.as_array().into_iter().flatten() {
+                let text = |v: &serde_json::Value| v.as_str().unwrap_or("?").to_owned();
+                println!("AGENT {} {} enabled={} {}", m.id(), text(&p["instanceId"]), p["enabled"], text(&p["auth"]["status"]));
             }
         }
         Some("onecli") => match words.get(1).map(String::as_str) {
@@ -83,9 +84,10 @@ async fn command(app: &Arc<App>, words: &[String]) -> anyhow::Result<()> {
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 }
-                waiting.await??;
-                println!("ONECLI signed in");
+                let signed_in = waiting.await??;
+                println!("ONECLI {}", if signed_in { "signed in" } else { "sign-in cancelled" });
             }
+            Some("cancel") => app.cancel_onecli_sign_in(),
             Some("connect") => {
                 let link = app.connect_onecli(words.get(2).map(String::as_str)).await?;
                 println!("ONECLI connected on {} ({})", link.vault_name, link.vault);
@@ -95,8 +97,9 @@ async fn command(app: &Arc<App>, words: &[String]) -> anyhow::Result<()> {
                 println!("ONECLI disconnected");
             }
             Some("use") => {
-                app.machine(&arg(2))?.use_onecli().await?;
-                println!("ONECLI {} is on OneCLI", arg(2));
+                let m = app.machine(&arg(2))?;
+                m.use_onecli().await?;
+                println!("ONECLI {} {:?}", m.id(), m.onecli_state());
             }
             Some("leave") => {
                 app.machine(&arg(2))?.leave_onecli().await;

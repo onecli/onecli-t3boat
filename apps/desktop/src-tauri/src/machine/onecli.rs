@@ -536,6 +536,22 @@ esac
     }
 
     #[tokio::test]
+    async fn a_signed_out_onecli_leaves_the_machine_as_it_is_and_says_so_in_plain_words() {
+        let mut rig = rig("signed-out", on(None, 0), true).await;
+        std::fs::write(rig.cli.join("signed-out"), "").unwrap();
+        rig.machine.keep_onecli().await.unwrap_err();
+        // Nothing reached the machine, and no session was started to give up.
+        assert_eq!(rig.read("copied"), "");
+        assert!(rig.shared().onecli.ending().is_empty());
+        assert_eq!(rig.machine.onecli_state(), Some((OnecliState::Pending, Some("You're signed out of OneCLI.".into()))));
+        assert_eq!(rig.notes(), ["dev isn't on OneCLI yet"]);
+        // Signed in again: the next try attaches it.
+        std::fs::remove_file(rig.cli.join("signed-out")).unwrap();
+        rig.machine.keep_onecli().await.unwrap();
+        assert_eq!(rig.machine.onecli_state(), Some((OnecliState::On, None)));
+    }
+
+    #[tokio::test]
     async fn a_wake_extends_the_session_and_one_that_ran_out_is_replaced() {
         let rig = rig("renew", on(Some("s1"), 3600), true).await;
         // Nothing is due on a machine that stays up, within a day of the last renewal.
