@@ -191,9 +191,9 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
 
   const addMcp = (client: McpClient) => call("add_mcp", { client }).catch((e) => toast(errorText(e)));
 
-  const create = (name: string, size: string, projects: string[]) => {
+  const create = (name: string, size: string, projects: string[], onecli: boolean) => {
     setView("list");
-    call("create_machine", { name, size, projects }).catch((e) => toast(errorText(e)));
+    call("create_machine", { name, size, projects, onecli }).catch((e) => toast(errorText(e)));
   };
 
   return (
@@ -219,6 +219,7 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
           pending={pending[machineKey(selected)] ?? null}
           deleteError={deleteErrors[machineKey(selected)] ?? null}
           pickProject={pickProject}
+          onecliConnected={!!state.onecli}
           onAction={(a) => act(selected, a)}
           onLogin={(l) => login(selected, l)}
           onCancelLogin={() => cancelLogin(selected)}
@@ -239,6 +240,7 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
             })
           }
           onAddMcp={addMcp}
+          onError={toast}
           onQuit={() => call("quit_app", undefined).catch((e) => toast(errorText(e)))}
           onBack={back}
         />
