@@ -8,6 +8,7 @@ import { NewMachine } from "./components/NewMachine";
 import { SettingsView } from "./components/SettingsView";
 import { MachineDetails } from "./components/MachineDetails";
 import { SetupView } from "./components/SetupView";
+import { OnecliConnect } from "./components/OnecliConnect";
 import { Costs } from "./components/Costs";
 import { Icon } from "./components/Icons";
 
@@ -256,6 +257,7 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
               <button className="btn btn-solid btn-lg" onClick={() => setView("new")}>
                 <Icon name="plus" /> New machine
               </button>
+              <OnecliConnect state={state} large onSettings={() => setView("settings")} onError={toast} />
             </div>
           ) : (
             <>
@@ -284,6 +286,9 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
                   />
                 ))}
               </ul>
+              <div className="onecli-bar">
+                <OnecliConnect state={state} onSettings={() => setView("settings")} onError={toast} />
+              </div>
             </>
           )}
         </div>

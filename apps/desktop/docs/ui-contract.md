@@ -83,7 +83,8 @@ interface UiState {
                                    // t3boat registered as an MCP server in that CLI; null = CLI not installed
                                    // (Settings → "Coding agents" disables its button with a hint)
   onecli: { vault: string; vaultName: string } | null;
-                                   // the vault OneCLI is connected on (Settings → "OneCLI"); null = not connected.
+                                   // the vault OneCLI is connected on; null = not connected → the main screen has
+                                   // "Connect OneCLI vault", and then one line "OneCLI · <vault>" that opens Settings.
                                    // New machines are put on it, and the others can be (use_onecli)
   onecliSignIn: { code: string | null } | null;
                                    // while a OneCLI browser sign-in waits to be confirmed: the code its page
@@ -107,6 +108,8 @@ interface MachineDetails {
 ```
 
 ### OneCLI
+
+"Connect OneCLI vault" (main screen, and Settings while the tool is signed out) does it in one go: `get_onecli()`; signed out → `sign_in_onecli()`, then `get_onecli()` again; exactly one vault → `connect_onecli({ vault })`. With several vaults or none, or the tool not installed, it ends in Settings, which has the choice, the hint or the install line.
 
 Settings asks `get_onecli()` as it opens, after every OneCLI command, and when `onecliSignIn` goes back to null; it takes about a second, since the user's `onecli` command line tool is asked.
 

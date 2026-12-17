@@ -58,7 +58,7 @@ Please build and install t3boat (https://github.com/paukraft/t3boat) on my compu
 
 To let Claude Code or Codex on your computer manage machines, click "Add" next to them in t3boat's settings.
 
-To run Claude on your machines through [OneCLI](https://onecli.sh) instead of signing it in on each one, install [its CLI](https://onecli.sh/docs/cli/onecli-cli) and connect OneCLI in t3boat's settings. Each new machine then gets an agent session of its own, ended when you delete the machine.
+To run Claude on your machines through [OneCLI](https://onecli.sh) instead of signing it in on each one, install [its CLI](https://onecli.sh/docs/cli/onecli-cli) and click "Connect OneCLI vault" in t3boat. Each new machine then gets an agent session of its own, ended when you delete the machine.
 
 ## Development
 

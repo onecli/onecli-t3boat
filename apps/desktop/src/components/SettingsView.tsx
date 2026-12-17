@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, errorText } from "../api";
+import { connectOnecli } from "../onecli";
 import type { McpClient, OnecliView, Settings, UiState } from "../types";
 import { AgentName, AgentNames } from "./AgentLogos";
 import { Icon } from "./Icons";
@@ -173,7 +174,7 @@ function Onecli({ state, onError }: { state: UiState; onError: (text: string) =>
   return (
     <div className="setting">
       <span className="caption">onecli</span>
-      <span className="setting-name">Run Claude on your machines through OneCLI</span>
+      <span className="setting-name">OneCLI vault</span>
       {state.onecli ? (
         <div className="mcp-buttons">
           <span className="mcp-added">
@@ -214,14 +215,17 @@ function Onecli({ state, onError }: { state: UiState; onError: (text: string) =>
             className="btn btn-sm btn-outline"
             disabled={busy}
             aria-busy={busy}
-            onClick={() => run(call("sign_in_onecli", undefined))}
+            // connected already (the tool was signed out since): only the sign-in is missing
+            onClick={() => run(state.onecli ? call("sign_in_onecli", undefined) : connectOnecli())}
           >
             {busy ? (
               <>
                 <Dots /> Opening sign-in…
               </>
-            ) : (
+            ) : state.onecli ? (
               "Sign in to OneCLI"
+            ) : (
+              "Connect OneCLI vault"
             )}
           </button>
         </>
