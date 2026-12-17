@@ -82,17 +82,22 @@ impl MachineRuntime {
         self.set_login_step(LoginStep::Finishing);
         // T3 re-checks the provider and tells T3 Code; the sign-in nudge goes away with it, and
         // the recorded config learns it too.
-        let refreshed = upstream::call(
+        let _ = self.refresh_agents().await;
+        Ok(())
+    }
+
+    /// Has T3 check its agents' sign-in again, which it tells T3 Code; the recorded config learns
+    /// it too.
+    pub async fn refresh_agents(&self) -> Result<()> {
+        let result = upstream::call(
             &self.upstream_url(),
             &self.upstream_token(),
             "server.refreshProviders",
             serde_json::json!({}),
         )
-        .await;
-        if let Ok(result) = refreshed {
-            self.cache.lock().unwrap().fold_providers(&result["providers"]);
-            self.save_cache();
-        }
+        .await?;
+        self.cache.lock().unwrap().fold_providers(&result["providers"]);
+        self.save_cache();
         Ok(())
     }
 

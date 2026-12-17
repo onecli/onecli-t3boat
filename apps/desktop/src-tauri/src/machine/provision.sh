@@ -62,6 +62,20 @@ install -m 700 /dev/stdin "$boat_dir/claude.next" <<'SH'
 # A Claude instance in T3 with its own credential or login keeps it, even one set empty.
 [ -z "${ANTHROPIC_API_KEY+x}${ANTHROPIC_AUTH_TOKEN+x}${ANTHROPIC_BASE_URL+x}${CLAUDE_CODE_OAUTH_TOKEN+x}${CLAUDE_CONFIG_DIR+x}" ] ||
   exec claude "$@"
+# A OneCLI agent session t3boat attached to this machine: Claude sends its requests to the OneCLI
+# gateway, which adds the vault's credential, so the machine holds the session's token and no key.
+# Asked for on this machine, so it comes before Boat's credential. The file is read, never run:
+# only these two names are taken from it.
+onecli="$HOME/.t3boat/onecli.env"
+if [ -r "$onecli" ]; then
+  while IFS= read -r pair || [ -n "$pair" ]; do
+    case "${pair%%=*}" in
+      ANTHROPIC_BASE_URL | ANTHROPIC_AUTH_TOKEN) export "$pair" ;;
+    esac
+  done < "$onecli"
+  [ -z "${ANTHROPIC_BASE_URL-}" ] || [ -z "${ANTHROPIC_AUTH_TOKEN-}" ] || exec claude "$@"
+  unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN
+fi
 # Values come back NUL-separated, so any value is safe, in a file: a pipe could be held open by
 # something the profile starts in the background. Unlinked at once, so a killed launcher leaves none.
 # The profile's own output goes nowhere.

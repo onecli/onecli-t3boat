@@ -1,6 +1,8 @@
 //! Headless driver for development: runs the app model and proxies without the tray.
-//! Reads commands from stdin: list | create <name> [size] | pair <id> | wake <id> | sleep <id> |
-//! keep <id> [minutes] (keep awake; none: until stopped, 0 ends it) | connect <id> | delete <id> | costs
+//! Reads commands from stdin: list | create <name> [size] [no-onecli] | pair <id> | wake <id> |
+//! sleep <id> | keep <id> [minutes] (keep awake; none: until stopped, 0 ends it) | connect <id> |
+//! delete <id> | costs | agents <id> (its agents' sign-in, asked of T3 now) |
+//! onecli [signin | connect [vault] | disconnect | use <id> | leave <id>]
 
 use std::sync::Arc;
 use t3boat_lib::app::{self, App, Setup};
@@ -50,14 +52,58 @@ async fn command(app: &Arc<App>, words: &[String]) -> anyhow::Result<()> {
     match words.first().map(String::as_str) {
         Some("list") => {
             for v in app.views() {
-                println!("{} {} [{:?}] {} paired={}", v.id, v.name, v.state, v.detail, v.paired);
+                let onecli = v.onecli.map_or_else(String::new, |o| format!(" onecli={:?}{}", o.state, o.error.map_or_else(String::new, |e| format!(" ({e})"))));
+                println!("{} {} [{:?}] {} paired={}{onecli}", v.id, v.name, v.state, v.detail, v.paired);
             }
         }
         Some("create") => {
-            let size = words.get(2).cloned().unwrap_or_else(|| "small".into());
-            let m = app.create_machine(&arg(1), &size, Vec::new()).await?;
+            let size = words.get(2).filter(|s| *s != "no-onecli").cloned().unwrap_or_else(|| "small".into());
+            let onecli = !words.iter().any(|w| w == "no-onecli");
+            let m = app.create_machine(&arg(1), &size, Vec::new(), Some(onecli)).await?;
             println!("CREATED {} on port {}", m.id(), m.record().local_port);
         }
+        Some("agents") => {
+            let m = app.machine(&arg(1))?;
+            m.refresh_agents().await?;
+            for a in m.cache.lock().unwrap().agents() {
+                println!("AGENT {} {} {}", m.id(), a.instance_id, a.status);
+            }
+        }
+        Some("onecli") => match words.get(1).map(String::as_str) {
+            None => println!("ONECLI {}", serde_json::to_string(&app.onecli().await)?),
+            Some("signin") => {
+                let waiting = tokio::spawn({
+                    let app = app.clone();
+                    async move { app.sign_in_onecli().await }
+                });
+                while !waiting.is_finished() {
+                    if let Some(s) = app.onecli_sign_in() {
+                        println!("ONECLI open {} and check it shows {}", s.url, s.code.unwrap_or_default());
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                waiting.await??;
+                println!("ONECLI signed in");
+            }
+            Some("connect") => {
+                let link = app.connect_onecli(words.get(2).map(String::as_str)).await?;
+                println!("ONECLI connected on {} ({})", link.vault_name, link.vault);
+            }
+            Some("disconnect") => {
+                app.disconnect_onecli().await;
+                println!("ONECLI disconnected");
+            }
+            Some("use") => {
+                app.machine(&arg(2))?.use_onecli().await?;
+                println!("ONECLI {} is on OneCLI", arg(2));
+            }
+            Some("leave") => {
+                app.machine(&arg(2))?.leave_onecli().await;
+                println!("ONECLI {} is off OneCLI", arg(2));
+            }
+            _ => println!("?"),
+        },
         Some("pair") => app.pair(&*app.machine(&arg(1))?)?,
         Some("upgrade") => app.machine(&arg(1))?.upgrade_if_needed().await?,
         Some("wake") => app.machine(&arg(1))?.ensure_awake("t3boat-dev").await?,

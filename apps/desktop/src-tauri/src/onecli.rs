@@ -3,14 +3,18 @@
 //! the machine the session is for.
 
 use crate::process::command;
+use crate::store::OnecliLink;
 use anyhow::{anyhow, bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::process::{Child, ChildStderr};
+use tokio::sync::Notify;
 
 /// How long a machine's session lasts from its start, and from each wake that extends it.
 const SESSION_LIFE: &str = "30d";
@@ -26,13 +30,17 @@ pub struct OneCli {
 }
 
 /// Who the CLI is signed in as.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Account {
     pub email: Option<String>,
     pub organization: Option<String>,
+    /// This computer's name in OneCLI, when the sign-in is one that only starts agent sessions
+    /// (`onecli login --use-only`): that one names a device and no person.
+    pub device: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct Vault {
     pub id: String,
     pub name: String,
@@ -59,12 +67,14 @@ impl std::fmt::Debug for Session {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extended {
     Extended,
-    /// It ended, ran out or is gone: an ended session never comes back.
-    Over,
+    /// Someone ended it in OneCLI. An ended session never comes back.
+    Ended,
+    /// It ran past its end, or OneCLI no longer lists it.
+    RanOut,
 }
 
 /// A browser sign-in the CLI waits on: the page that completes it and the code that page shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct SignIn {
     pub url: String,
     pub code: Option<String>,
@@ -126,6 +136,7 @@ impl OneCli {
             Ok(v) => Ok(Some(Account {
                 email: v["email"].as_str().map(str::to_owned),
                 organization: v["organization"]["name"].as_str().map(str::to_owned),
+                device: v["identity"]["name"].as_str().map(str::to_owned),
             })),
             Err(e) if refused(&e, "AUTH_REQUIRED") => Ok(None),
             Err(e) => Err(e),
@@ -149,11 +160,18 @@ impl OneCli {
         Ok(Session { id: field("id")?, token: field("token")?, gateway: field("gateway")? })
     }
 
-    /// Moves a live session's end to a full life from now.
+    /// Moves a live session's end to a full life from now. OneCLI refuses one that is over the
+    /// same way whether someone ended it or it ran out, so its status tells which.
     pub async fn extend_session(&self, id: &str) -> Result<Extended> {
         match self.run(&["sessions", "extend", id, "--for", SESSION_LIFE]).await {
             Ok(_) => Ok(Extended::Extended),
-            Err(e) if refused(&e, "CONFLICT") || refused(&e, "NOT_FOUND") => Ok(Extended::Over),
+            Err(e) if refused(&e, "NOT_FOUND") => Ok(Extended::RanOut),
+            Err(e) if refused(&e, "CONFLICT") => match self.run(&["sessions", "get", id]).await {
+                Ok(v) if v["status"] == "ended" => Ok(Extended::Ended),
+                Ok(_) => Ok(Extended::RanOut),
+                Err(e) if refused(&e, "NOT_FOUND") => Ok(Extended::RanOut),
+                Err(e) => Err(e),
+            },
             Err(e) => Err(e),
         }
     }
@@ -231,6 +249,102 @@ fn is_code(word: &str) -> bool {
     !word.is_empty() && word.len() <= 16 && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
+/// What the app holds on OneCLI: the vault it is connected to, and the agent sessions it gave
+/// up, which are ended until OneCLI confirms each over.
+#[derive(Default)]
+pub struct Connection {
+    link: RwLock<Option<OnecliLink>>,
+    /// Counts what machines must catch up with: the link changing, one put on or taken off.
+    changes: AtomicU64,
+    ending: Mutex<Vec<String>>,
+    /// Started and not yet on a machine's record: saved with `ending`, so one whose start a quit
+    /// cut short is ended at the next launch instead of living on with its token lost.
+    starting: Mutex<Vec<String>>,
+    /// A session was just given up.
+    pub gave_up: Notify,
+    /// Used instead of the installed CLI.
+    #[cfg(test)]
+    cli: Option<OneCli>,
+}
+
+impl Connection {
+    pub fn new(link: Option<OnecliLink>, ending: Vec<String>) -> Self {
+        Self { link: RwLock::new(link), ending: Mutex::new(ending), ..Self::default() }
+    }
+
+    #[cfg(test)]
+    pub fn with_cli(link: Option<OnecliLink>, cli: OneCli) -> Self {
+        Self { cli: Some(cli), ..Self::new(link, Vec::new()) }
+    }
+
+    /// The user's CLI. Looked for each time: it may be installed while the app runs.
+    pub fn cli(&self) -> Result<OneCli> {
+        #[cfg(test)]
+        if let Some(cli) = &self.cli {
+            return Ok(cli.clone());
+        }
+        OneCli::locate().ok_or_else(|| anyhow!(NOT_INSTALLED))
+    }
+
+    pub fn link(&self) -> Option<OnecliLink> {
+        self.link.read().unwrap().clone()
+    }
+
+    pub fn set_link(&self, link: Option<OnecliLink>) {
+        *self.link.write().unwrap() = link;
+        self.touch();
+    }
+
+    /// Has every running machine look at its session now.
+    pub fn touch(&self) {
+        self.changes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn changes(&self) -> u64 {
+        self.changes.load(Ordering::Relaxed)
+    }
+
+    /// A session just started, until `recorded` or `end_later`.
+    pub fn starting(&self, id: &str) {
+        self.starting.lock().unwrap().push(id.to_owned());
+    }
+
+    /// A machine's record holds it now.
+    pub fn recorded(&self, id: &str) {
+        self.starting.lock().unwrap().retain(|s| s != id);
+    }
+
+    /// Gives a session up: it is ended until OneCLI confirms it over.
+    pub fn end_later(&self, id: &str) {
+        {
+            let mut ending = self.ending.lock().unwrap();
+            if !ending.iter().any(|s| s == id) {
+                ending.push(id.to_owned());
+            }
+        }
+        self.recorded(id);
+        self.gave_up.notify_one();
+    }
+
+    pub fn ending(&self) -> Vec<String> {
+        self.ending.lock().unwrap().clone()
+    }
+
+    /// OneCLI confirmed it over.
+    pub fn ended(&self, id: &str) {
+        self.ending.lock().unwrap().retain(|s| s != id);
+    }
+
+    /// Those still starting. A save reads them before the machines' records and `ending` after:
+    /// one moves from here to a record or to `ending`, and from a record to `ending`, each added
+    /// before it leaves, so a racing save finds it in one or both, never neither.
+    pub fn unrecorded(&self) -> Vec<String> {
+        self.starting.lock().unwrap().clone()
+    }
+}
+
+const NOT_INSTALLED: &str = "OneCLI's command line tool isn't installed on this computer";
+
 /// Where Claude sends its requests so the gateway adds the vault's Anthropic credential: the
 /// gateway's address route for `api.anthropic.com`.
 pub fn anthropic_base_url(gateway: &str) -> Result<String> {
@@ -293,15 +407,18 @@ fn refused(e: &anyhow::Error, code: &str) -> bool {
     e.downcast_ref::<Refusal>().is_some_and(|r| r.code.as_deref() == Some(code))
 }
 
-/// An error as the user reads it: OneCLI's refusals in plain words, the rest as is.
+/// An error as the user reads it: OneCLI's refusals in plain words, the rest as Boat's are.
 pub fn plain(e: &anyhow::Error) -> String {
+    if !e.chain().any(|c| c.downcast_ref::<Refusal>().is_some()) {
+        return crate::boat::plain(e);
+    }
     let part = |c: &(dyn std::error::Error + 'static)| c.downcast_ref::<Refusal>().map_or_else(|| c.to_string(), |r| r.plain().into());
     e.chain().map(part).collect::<Vec<_>>().join(": ")
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::{anthropic_base_url, plain, Account, Extended, OneCli, Session, SignIn, Vault};
+pub(crate) mod tests {
+    use super::{anthropic_base_url, plain, Account, Connection, Extended, OneCli, Session, SignIn, Vault};
     use std::os::unix::fs::PermissionsExt;
 
     /// Answers like the CLI does with no terminal: the answer on stdout, an error as one JSON
@@ -312,14 +429,20 @@ echo "$* update=$ONECLI_UPDATE skill=$ONECLI_SKILL" >> "$d/log"
 fail() { echo "{\"error\":\"$2\",\"code\":\"$1\",\"action\":\"onecli login\"}" >&2; exit "$3"; }
 [ -f "$d/signed-out" ] && [ "$1" != login ] && fail AUTH_REQUIRED "you are not signed in" 2
 case "$1 $2" in
-  "whoami --json") echo '{"id":"p1","email":"sam@acme.com","name":"Sam","organization":{"id":"o1","name":"Acme"},"api":"https://api.onecli.sh"}' ;;
+  "whoami --json")
+    [ -f "$d/use-only" ] && { echo '{"identity":{"id":"i1","kind":"device","name":"Sams-MacBook.local","vault_id":null,"expires_at":"2027-03-17T15:46:15.798Z"},"organization":{"id":"o1","name":"Acme","slug":"acme"},"api":"https://api.onecli.sh"}'; exit 0; }
+    echo '{"id":"p1","email":"sam@acme.com","name":"Sam","organization":{"id":"o1","name":"Acme"},"api":"https://api.onecli.sh"}' ;;
   "vaults list") echo '[{"id":"v1","name":"Engineering","slug":"engineering","service_count":3},{"id":"v2","name":"Empty"}]' ;;
   "sessions create") echo '{"id":"s1","name":"t3boat","status":"live","token":"oc_agent_secret","gateway":"https://gateway.onecli.sh:443","api":"https://api.onecli.sh"}' ;;
   "sessions extend")
     [ "$3" = over ] && fail CONFLICT "This agent session is over. Start a new one." 4
+    [ "$3" = ran-out ] && fail CONFLICT "This agent session is over. Start a new one." 4
     [ "$3" = gone ] && fail NOT_FOUND "No such agent session." 3
     [ "$3" = down ] && { echo "dial tcp: connection refused" >&2; exit 1; }
     echo '{"id":"s1","status":"live"}' ;;
+  "sessions get")
+    [ "$3" = ran-out ] && { echo '{"id":"ran-out","status":"expired"}'; exit 0; }
+    echo "{\"id\":\"$3\",\"status\":\"ended\"}" ;;
   "sessions end")
     [ "$3" = gone ] && fail NOT_FOUND "No such agent session." 3
     echo '{"id":"s1","ended":true}' ;;
@@ -332,7 +455,7 @@ case "$1 $2" in
 esac
 "#;
 
-    fn fake(name: &str, flag: Option<&str>) -> (OneCli, std::path::PathBuf) {
+    pub(crate) fn fake(name: &str, flag: Option<&str>) -> (OneCli, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("t3boat-onecli-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -345,7 +468,7 @@ esac
         (OneCli::at(bin), dir)
     }
 
-    fn calls(dir: &std::path::Path) -> Vec<String> {
+    pub(crate) fn calls(dir: &std::path::Path) -> Vec<String> {
         std::fs::read_to_string(dir.join("log")).unwrap_or_default().lines().map(str::to_owned).collect()
     }
 
@@ -354,7 +477,7 @@ esac
         let (onecli, dir) = fake("account", None);
         assert_eq!(
             onecli.account().await.unwrap(),
-            Some(Account { email: Some("sam@acme.com".into()), organization: Some("Acme".into()) })
+            Some(Account { email: Some("sam@acme.com".into()), organization: Some("Acme".into()), device: None })
         );
         assert_eq!(
             onecli.vaults().await.unwrap(),
@@ -365,6 +488,14 @@ esac
         );
         // Every call asks for JSON and keeps the CLI from updating itself or writing its skill.
         assert_eq!(calls(&dir), ["whoami --json update=off skill=off", "vaults list --json update=off skill=off"]);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // A sign-in that only starts agent sessions names this computer and no person.
+        let (onecli, dir) = fake("account-use-only", Some("use-only"));
+        assert_eq!(
+            onecli.account().await.unwrap(),
+            Some(Account { email: None, organization: Some("Acme".into()), device: Some("Sams-MacBook.local".into()) })
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -395,15 +526,19 @@ esac
     }
 
     #[tokio::test]
-    async fn extending_tells_a_session_that_is_over_from_a_failure() {
+    async fn extending_tells_an_ended_session_from_one_that_ran_out_and_from_a_failure() {
         let (onecli, dir) = fake("extend", None);
         assert_eq!(onecli.extend_session("s1").await.unwrap(), Extended::Extended);
-        assert_eq!(onecli.extend_session("over").await.unwrap(), Extended::Over);
-        assert_eq!(onecli.extend_session("gone").await.unwrap(), Extended::Over);
+        // OneCLI refuses both the same way: the session's status tells which.
+        assert_eq!(onecli.extend_session("over").await.unwrap(), Extended::Ended);
+        assert_eq!(onecli.extend_session("ran-out").await.unwrap(), Extended::RanOut);
+        assert_eq!(onecli.extend_session("gone").await.unwrap(), Extended::RanOut);
         let err = onecli.extend_session("down").await.unwrap_err();
         assert!(err.to_string().contains("connection refused"), "{err}");
         assert_eq!(plain(&err), "OneCLI couldn't do that just now. Try again in a moment.");
-        assert_eq!(calls(&dir)[0], "sessions extend s1 --for 30d --json update=off skill=off");
+        let calls = calls(&dir);
+        assert_eq!(calls[0], "sessions extend s1 --for 30d --json update=off skill=off");
+        assert_eq!(calls[2], "sessions get over --json update=off skill=off");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -441,6 +576,26 @@ esac
         let err = onecli.start_sign_in().await.err().unwrap();
         assert_eq!(err.to_string(), "onecli login failed: could not reach OneCLI");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_session_given_up_is_kept_to_end_until_onecli_confirms_it_over() {
+        let held = Connection::new(None, vec!["old".into()]);
+        // One just started is saved as one to end until a machine's record holds it.
+        held.starting("s1");
+        held.starting("s2");
+        assert_eq!(held.unrecorded(), ["s1", "s2"]);
+        held.recorded("s1");
+        held.end_later("s2");
+        held.end_later("s2");
+        assert_eq!(held.unrecorded(), Vec::<String>::new());
+        assert_eq!(held.ending(), ["old", "s2"]);
+        held.ended("old");
+        assert_eq!(held.ending(), ["s2"]);
+        // Machines catch up with every change of the link.
+        let before = held.changes();
+        held.set_link(None);
+        assert_ne!(held.changes(), before);
     }
 
     #[test]
