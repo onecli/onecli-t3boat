@@ -446,6 +446,14 @@ function create(): MockBackend {
       emit();
     },
 
+    async sign_out_onecli() {
+      state.onecli = null;
+      onecli.account = null;
+      emit();
+    },
+
+    async open_onecli_vault() {},
+
     async connect_onecli({ vault }) {
       const v = vault ? onecli.vaults.find((x) => x.id === vault) : onecli.vaults.length === 1 ? onecli.vaults[0] : undefined;
       if (!v) throw vault ? "your OneCLI sign-in does not reach that vault" : "choose a vault";

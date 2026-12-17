@@ -51,7 +51,7 @@ enum Work {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OnecliState {
-    /// A session is attached: Claude runs through OneCLI.
+    /// A session is attached: Claude and Codex run through OneCLI.
     On,
     /// None is attached yet.
     Pending,
@@ -143,7 +143,7 @@ impl MachineRuntime {
             if work == Work::Attach && !was_failing {
                 self.shared.notify(
                     format!("{} isn't on OneCLI yet", self.record().name),
-                    format!("{}\nt3boat tries again while the machine runs. Until then Claude there needs its own sign-in.", onecli::plain(e)),
+                    format!("{}\nt3boat tries again while the machine runs. Until then its agents use their own sign-in.", onecli::plain(e)),
                 );
             }
         }
@@ -255,7 +255,7 @@ impl MachineRuntime {
                 self.reroute_claude().await;
                 self.shared.notify(
                     format!("{}'s OneCLI session was ended", self.record().name),
-                    "Someone ended it in OneCLI, so Claude there no longer runs through OneCLI. Start a new session from the machine's details, or sign Claude in there.",
+                    "Someone ended it in OneCLI, so its agents no longer run through OneCLI. Start a new session from the machine's details, or sign them in there.",
                 );
                 Ok(())
             }
@@ -287,7 +287,7 @@ impl MachineRuntime {
     }
 }
 
-/// Gives the machine the session's two settings. They travel in a file: the token must not
+/// Gives the machine the session's settings. They travel in a file: the token must not
 /// appear in any command line, which Boat keeps in the sandbox's history.
 async fn attach(boat: &Boat, sandbox_id: &str, session: &Session) -> Result<()> {
     let script = attach_script(session)?;
@@ -301,19 +301,21 @@ async fn attach(boat: &Boat, sandbox_id: &str, session: &Session) -> Result<()> 
     boat.exec_ok(sandbox_id, &format!("bash {remote}"), 60).await.map(drop)
 }
 
-/// Takes the settings away again: Claude goes back to Boat's credential, or its own login.
+/// Takes the settings away again: each agent goes back to Boat's credential, or its own login.
 async fn detach(boat: &Boat, sandbox_id: &str) -> Result<()> {
     boat.exec_ok(sandbox_id, "rm -f \"$HOME/.t3boat/onecli.env\"", 60).await.map(drop)
 }
 
-/// Written beside and renamed into place, so a Claude start never reads half a file. Removes
-/// itself: it holds the token.
+/// Written beside and renamed into place, so an agent start never reads half a file. Removes
+/// itself: it holds the token. Claude's two settings, and Codex's: the same token, sent to the
+/// gateway's OpenAI route.
 fn attach_script(session: &Session) -> Result<String> {
     let base_url = onecli::anthropic_base_url(&session.gateway)?;
+    let openai_url = onecli::openai_base_url(&session.gateway)?;
     let token = token_word(&session.token)?;
     Ok(format!(
         "set -e; trap 'rm -f \"$0\"' EXIT; umask 077; d=\"$HOME/.t3boat\"; mkdir -p \"$d\"\n\
-         printf '%s\\n' 'ANTHROPIC_BASE_URL={base_url}' 'ANTHROPIC_AUTH_TOKEN={token}' > \"$d/onecli.env.next\"\n\
+         printf '%s\\n' 'ANTHROPIC_BASE_URL={base_url}' 'ANTHROPIC_AUTH_TOKEN={token}' 'ONECLI_OPENAI_BASE_URL={openai_url}' > \"$d/onecli.env.next\"\n\
          mv -f \"$d/onecli.env.next\" \"$d/onecli.env\"\n"
     ))
 }
@@ -350,6 +352,7 @@ mod tests {
         let script = attach_script(&session("oc_agent_Ab1_-x", "https://gateway.onecli.sh:443")).unwrap();
         assert!(script.contains("'ANTHROPIC_BASE_URL=https://gateway.onecli.sh/r/api.anthropic.com'"), "{script}");
         assert!(script.contains("'ANTHROPIC_AUTH_TOKEN=oc_agent_Ab1_-x'"), "{script}");
+        assert!(script.contains("'ONECLI_OPENAI_BASE_URL=https://gateway.onecli.sh/r/api.openai.com/v1'"), "{script}");
         // Private from its first byte, and the script that holds the token removes itself.
         assert!(script.contains("umask 077") && script.contains("trap 'rm -f \"$0\"' EXIT"), "{script}");
     }

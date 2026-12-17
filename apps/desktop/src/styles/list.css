@@ -271,6 +271,9 @@
 .onecli-status:hover {
   color: var(--fg);
 }
+.onecli-status.is-warn {
+  color: var(--danger);
+}
 .onecli-status .icon {
   flex: none;
   fill: var(--accent-text);

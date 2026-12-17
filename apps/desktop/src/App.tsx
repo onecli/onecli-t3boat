@@ -93,6 +93,7 @@ function Setup({ state, onError }: { state: UiState; onError: (t: string) => voi
 
 function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "error" | "info") => void }) {
   const [view, setView] = useState<View>("list");
+  const [settingsAt, setSettingsAt] = useState<"onecli" | null>(null); // the section Settings opens scrolled to
   const [pickProject, setPickProject] = useState(false); // details opened to add a project there
   const [hover, setHover] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
@@ -206,7 +207,10 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
         onPick={view === "new" ? undefined : pick}
       >
         <Brand />
-        <button className="btn btn-icon btn-on-sea" onClick={() => setView("settings")} aria-label="Settings">
+        <button className="btn btn-icon btn-on-sea" onClick={() => {
+            setSettingsAt(null);
+            setView("settings");
+          }} aria-label="Settings">
           <Icon name="sliders" />
         </button>
       </Ocean>
@@ -234,6 +238,7 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
       ) : view === "settings" ? (
         <SettingsView
           state={state}
+          at={settingsAt}
           onSave={(settings) =>
             call("update_settings", { settings }).catch((e) => {
               toast(errorText(e));
@@ -257,7 +262,10 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
               <button className="btn btn-solid btn-lg" onClick={() => setView("new")}>
                 <Icon name="plus" /> New machine
               </button>
-              <OnecliConnect state={state} large onSettings={() => setView("settings")} onError={toast} />
+              <OnecliConnect state={state} large onSettings={() => {
+                  setSettingsAt("onecli");
+                  setView("settings");
+                }} onError={toast} />
             </div>
           ) : (
             <>
@@ -287,7 +295,10 @@ function Ready({ state, toast }: { state: UiState; toast: (t: string, tone?: "er
                 ))}
               </ul>
               <div className="onecli-bar">
-                <OnecliConnect state={state} onSettings={() => setView("settings")} onError={toast} />
+                <OnecliConnect state={state} onSettings={() => {
+                  setSettingsAt("onecli");
+                  setView("settings");
+                }} onError={toast} />
               </div>
             </>
           )}

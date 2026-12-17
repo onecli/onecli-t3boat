@@ -459,6 +459,18 @@ fn cancel_onecli_sign_in(ui: State<'_, Ui>) -> Res {
     Ok(())
 }
 
+/// Signs out of OneCLI: disconnects the vault, then signs the CLI out.
+#[tauri::command]
+async fn sign_out_onecli(ui: State<'_, Ui>) -> Res {
+    ui.app()?.sign_out_onecli().await.map_err(onecli_err)
+}
+
+/// Opens a vault's services page in the OneCLI dashboard.
+#[tauri::command]
+async fn open_onecli_vault(ui: State<'_, Ui>, vault: String) -> Res {
+    ui.app()?.open_onecli_vault(&vault).await.map_err(onecli_err)
+}
+
 /// Connects OneCLI on `vault` (its id; none: the only one the sign-in reaches).
 #[tauri::command]
 async fn connect_onecli(handle: AppHandle, ui: State<'_, Ui>, vault: Option<String>) -> Res<OnecliLink> {
@@ -704,6 +716,8 @@ pub fn run() {
             get_onecli,
             sign_in_onecli,
             cancel_onecli_sign_in,
+            sign_out_onecli,
+            open_onecli_vault,
             connect_onecli,
             disconnect_onecli,
             use_onecli,

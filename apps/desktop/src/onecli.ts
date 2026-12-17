@@ -1,11 +1,11 @@
 import { call } from "./api";
 
-/** How a try to connect OneCLI ended. pick: Settings shows what is left (several vaults to choose from, or none). */
+/** How a try to connect OneCLI ended. pick: Settings shows what is left (no vault to connect). */
 export type OnecliConnect = "connected" | "pick" | "install" | "cancelled";
 
 /**
  * Connects the OneCLI vault in one go: signs the `onecli` command line tool in through the browser
- * if it is signed out, then connects the vault when that sign-in reaches exactly one.
+ * if it is signed out, then connects its first vault. Settings switches to another in one click.
  */
 export async function connectOnecli(): Promise<OnecliConnect> {
   let view = await call("get_onecli", undefined);
@@ -16,7 +16,7 @@ export async function connectOnecli(): Promise<OnecliConnect> {
     if (!(await call("sign_in_onecli", undefined))) return "cancelled";
     view = await call("get_onecli", undefined);
   }
-  if (view.vaults.length !== 1) {
+  if (!view.vaults.length) {
     if (view.error) throw view.error;
     return "pick";
   }

@@ -1070,6 +1070,27 @@ impl App {
         self.onecli_sign_in_cancel.notify_waiters();
     }
 
+    /// Opens a vault's services page in the OneCLI dashboard.
+    pub async fn open_onecli_vault(&self, vault: &str) -> Result<()> {
+        let account = self.shared.onecli.cli()?.account().await?.context("OneCLI is signed out")?;
+        let dashboard = account.dashboard.context("this OneCLI sign-in has no dashboard t3boat knows")?;
+        open_url(&onecli::vault_services_url(&dashboard, vault))
+    }
+
+    /// Signs out of OneCLI: disconnects the vault first (every machine comes off it, its session
+    /// ended), then signs the CLI out when it is signed in.
+    pub async fn sign_out_onecli(&self) -> Result<()> {
+        if self.shared.onecli.link().is_some() {
+            self.disconnect_onecli().await;
+        }
+        let cli = self.shared.onecli.cli()?;
+        if cli.account().await?.is_some() {
+            cli.sign_out().await?;
+        }
+        self.shared.changed();
+        Ok(())
+    }
+
     /// The sign-in that waits to be confirmed in the browser.
     pub fn onecli_sign_in(&self) -> Option<onecli::SignIn> {
         self.onecli_sign_in.lock().unwrap().clone()

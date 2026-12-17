@@ -128,7 +128,7 @@ export function NewMachine({ state, onNameChange, onCreate, onBack }: Props) {
         {state.onecli ? (
           <label className="toggle">
             <span className="toggle-text">
-              <span className="toggle-name">Claude through OneCLI · {state.onecli.vaultName}</span>
+              <span className="toggle-name">Agents through OneCLI · {state.onecli.vaultName}</span>
               <span className="hint">The machine holds a session token, never your key</span>
             </span>
             <input type="checkbox" role="switch" className="switch" checked={onecli} onChange={(e) => setOnecli(e.target.checked)} />

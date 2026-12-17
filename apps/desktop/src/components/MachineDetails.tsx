@@ -365,9 +365,9 @@ function Agents({ m, busy, onLogin, onCancelLogin }: LoginProps) {
   );
 }
 
-const ONECLI_STATES = { on: "Claude runs through OneCLI", pending: "Connecting", ended: "Session ended in OneCLI" };
+const ONECLI_STATES = { on: "Claude and Codex run through OneCLI", pending: "Connecting", ended: "Session ended in OneCLI" };
 
-/** OneCLI: Claude there sends its requests through it, with a session's token in place of the user's key. */
+/** OneCLI: Claude and Codex there send its requests through it, with a session's token in place of the user's key. */
 function Onecli({ m, busy, onAction }: { m: MachineView; busy: boolean; onAction: (a: Action) => void }) {
   const on = m.onecli;
   const action = !on ? ACTIONS.useOnecli : on.state === "ended" ? ACTIONS.newOnecli : ACTIONS.leaveOnecli;

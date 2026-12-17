@@ -20,10 +20,16 @@ export function OnecliConnect({ state, large, onSettings, onError }: Props) {
   const signIn = state.onecliSignIn;
 
   if (state.onecli) {
+    const total = state.machines.length;
+    const on = state.machines.filter((m) => m.onecli && m.onecli.state !== "ended").length;
+    const ended = state.machines.filter((m) => m.onecli?.state === "ended").length;
     return (
-      <button className="onecli-status" onClick={onSettings} title="OneCLI vault, in Settings">
+      <button className={`onecli-status${ended ? " is-warn" : ""}`} onClick={onSettings} title="OneCLI vault, in Settings">
         <Icon name="check" size={10} />
-        <span className="onecli-status-text">OneCLI · {state.onecli.vaultName}</span>
+        <span className="onecli-status-text">
+          OneCLI · {state.onecli.vaultName}
+          {ended ? ` · ${ended} need${ended === 1 ? "s" : ""} a new session` : total ? ` · ${on}/${total} machines` : ""}
+        </span>
       </button>
     );
   }

@@ -37,6 +37,9 @@ pub struct Account {
     /// This computer's name in OneCLI, when the sign-in is one that only starts agent sessions
     /// (`onecli login --use-only`): that one names a device and no person.
     pub device: Option<String>,
+    /// Where the sign-in's dashboard is, its organization's pages: none when it can't be told.
+    #[serde(skip)]
+    pub dashboard: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -137,6 +140,7 @@ impl OneCli {
                 email: v["email"].as_str().map(str::to_owned),
                 organization: v["organization"]["name"].as_str().map(str::to_owned),
                 device: v["identity"]["name"].as_str().map(str::to_owned),
+                dashboard: dashboard(v["api"].as_str(), v["organization"]["id"].as_str()),
             })),
             Err(e) if refused(&e, "AUTH_REQUIRED") => Ok(None),
             Err(e) => Err(e),
@@ -146,6 +150,11 @@ impl OneCli {
     /// The vaults the sign-in reaches.
     pub async fn vaults(&self) -> Result<Vec<Vault>> {
         Ok(serde_json::from_value(self.run(&["vaults", "list"]).await?)?)
+    }
+
+    /// Signs this computer's CLI out: its device key is revoked and the device's sessions end.
+    pub async fn sign_out(&self) -> Result<()> {
+        self.run(&["logout"]).await.map(|_| ())
     }
 
     /// Starts an agent session for a machine, for all the vault's services.
@@ -348,6 +357,17 @@ const NOT_INSTALLED: &str = "OneCLI's command line tool isn't installed on this 
 /// Where Claude sends its requests so the gateway adds the vault's Anthropic credential: the
 /// gateway's address route for `api.anthropic.com`.
 pub fn anthropic_base_url(gateway: &str) -> Result<String> {
+    route(gateway, "api.anthropic.com")
+}
+
+/// Where Codex sends its requests so the gateway adds the vault's OpenAI credential: the
+/// gateway's address route for `api.openai.com`, with the API's version, as OpenAI clients expect.
+pub fn openai_base_url(gateway: &str) -> Result<String> {
+    Ok(format!("{}/v1", route(gateway, "api.openai.com")?))
+}
+
+/// The gateway's route to `host`: the gateway adds the vault's credential for it.
+fn route(gateway: &str, host_to: &str) -> Result<String> {
     let rest = gateway
         .strip_prefix("https://")
         .map(|host| ("https", host, ":443"))
@@ -358,7 +378,7 @@ pub fn anthropic_base_url(gateway: &str) -> Result<String> {
     if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':')) {
         bail!("OneCLI named a gateway that is no host");
     }
-    Ok(format!("{scheme}://{host}/r/api.anthropic.com"))
+    Ok(format!("{scheme}://{host}/r/{host_to}"))
 }
 
 /// OneCLI refused a command. Its own words, for the logs, are what it displays; the user reads
@@ -405,6 +425,18 @@ impl std::error::Error for Refusal {}
 /// OneCLI refused with this code.
 fn refused(e: &anyhow::Error, code: &str) -> bool {
     e.downcast_ref::<Refusal>().is_some_and(|r| r.code.as_deref() == Some(code))
+}
+
+/// The dashboard pages of `org`, from the API the CLI signed in at: `api.<domain>` serves
+/// `app.<domain>`. None for any other API (a local one), whose dashboard can't be told.
+fn dashboard(api: Option<&str>, org: Option<&str>) -> Option<String> {
+    let host = api?.strip_prefix("https://api.")?.trim_end_matches('/');
+    Some(format!("https://app.{host}/o/{}", org?))
+}
+
+/// A vault's services page in the dashboard.
+pub fn vault_services_url(dashboard: &str, vault: &str) -> String {
+    format!("{dashboard}/v/{vault}/services")
 }
 
 /// An error as the user reads it: OneCLI's refusals in plain words, the rest as Boat's are.
@@ -477,7 +509,12 @@ esac
         let (onecli, dir) = fake("account", None);
         assert_eq!(
             onecli.account().await.unwrap(),
-            Some(Account { email: Some("sam@acme.com".into()), organization: Some("Acme".into()), device: None })
+            Some(Account {
+                email: Some("sam@acme.com".into()),
+                organization: Some("Acme".into()),
+                device: None,
+                dashboard: Some("https://app.onecli.sh/o/o1".into()),
+            })
         );
         assert_eq!(
             onecli.vaults().await.unwrap(),
@@ -494,7 +531,12 @@ esac
         let (onecli, dir) = fake("account-use-only", Some("use-only"));
         assert_eq!(
             onecli.account().await.unwrap(),
-            Some(Account { email: None, organization: Some("Acme".into()), device: Some("Sams-MacBook.local".into()) })
+            Some(Account {
+                email: None,
+                organization: Some("Acme".into()),
+                device: Some("Sams-MacBook.local".into()),
+                dashboard: Some("https://app.onecli.sh/o/o1".into()),
+            })
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -611,5 +653,11 @@ esac
         for bad in ["gateway.onecli.sh", "https://", "https://gw.acme.com/x", "https://gw.acme.com;id", "https://a b", "ftp://gw"] {
             assert!(anthropic_base_url(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_gateway_address_becomes_codexs_base_url() {
+        assert_eq!(super::openai_base_url("https://gateway.onecli.sh:443").unwrap(), "https://gateway.onecli.sh/r/api.openai.com/v1");
+        assert!(super::openai_base_url("https://gw.acme.com;id").is_err());
     }
 }

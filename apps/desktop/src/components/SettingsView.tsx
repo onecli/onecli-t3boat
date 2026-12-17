@@ -21,9 +21,11 @@ interface Props {
   onError: (text: string) => void;
   onQuit: () => void;
   onBack: () => void;
+  /** the section to scroll to as Settings opens */
+  at?: "onecli" | null;
 }
 
-export function SettingsView({ state, onSave, onAddMcp, onError, onQuit, onBack }: Props) {
+export function SettingsView({ state, onSave, onAddMcp, onError, onQuit, onBack, at }: Props) {
   // optimistic while saving; the backend sends the new state before the save resolves
   const [saving, setSaving] = useState<Settings | null>(null);
   const s = saving ?? state.settings;
@@ -112,7 +114,7 @@ export function SettingsView({ state, onSave, onAddMcp, onError, onQuit, onBack 
             )}
           </span>
         </div>
-        <Onecli state={state} onError={onError} />
+        <Onecli state={state} onError={onError} scrollTo={at === "onecli"} />
       </div>
       <div className="view-foot settings-foot">
         <span className="setting-value" title="Boat account">
@@ -135,11 +137,18 @@ export function SettingsView({ state, onSave, onAddMcp, onError, onQuit, onBack 
 const ONECLI_INSTALL = "curl -fsSL https://onecli.sh/cli/install | sh";
 
 /** OneCLI: signing its command line tool in, then the vault machines get their sessions on. */
-function Onecli({ state, onError }: { state: UiState; onError: (text: string) => void }) {
+function Onecli({ state, onError, scrollTo }: { state: UiState; onError: (text: string) => void; scrollTo?: boolean }) {
+  const section = useRef<HTMLDivElement>(null);
+  const scrolled = useRef(false);
   const [view, setView] = useState<OnecliView | null>(null);
+  // Once OneCLI has answered: the vault list it brings changes the section's height.
+  useEffect(() => {
+    if (!scrollTo || !view || scrolled.current) return;
+    scrolled.current = true;
+    requestAnimationFrame(() => section.current?.scrollIntoView({ block: "start" }));
+  }, [scrollTo, view]);
   const [busy, setBusy] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
-  const [armed, arm] = useArmed(); // two-step confirm for "Disconnect"
+  const [armed, arm] = useArmed(); // two-step confirm for "Sign out" while machines are on OneCLI
   const latest = useRef(0);
   const signIn = state.onecliSignIn;
   const waiting = !!signIn;
@@ -169,27 +178,21 @@ function Onecli({ state, onError }: { state: UiState; onError: (text: string) =>
   const account = view?.account;
   const who = account && [account.email ?? account.device, account.organization].filter(Boolean).join(" · ");
   const vaults = view?.vaults ?? [];
-  const vault = vaults.find((v) => v.id === picked) ?? (vaults.length === 1 ? vaults[0] : undefined);
+
+  // While machines are on OneCLI it ends their sessions too: a second click confirms.
+  const signOut = (
+    <button
+      className={`btn btn-link${armed ? " is-danger" : ""}`}
+      disabled={busy}
+      onClick={() => (state.onecli ? arm(() => run(call("sign_out_onecli", undefined))) : run(call("sign_out_onecli", undefined)))}
+    >
+      {armed ? "Click again to sign out" : "Sign out"}
+    </button>
+  );
 
   return (
-    <div className="setting">
-      <span className="caption">onecli</span>
-      <span className="setting-name">OneCLI vault</span>
-      {state.onecli ? (
-        <div className="mcp-buttons">
-          <span className="mcp-added">
-            <Icon name="check" size={10} />
-            <span>Connected · {state.onecli.vaultName}</span>
-          </span>
-          <button
-            className={`btn btn-sm ${armed ? "btn-danger" : "btn-quiet"}`}
-            disabled={busy && !waiting}
-            onClick={() => arm(() => run(call("disconnect_onecli", undefined)))}
-          >
-            {armed ? "Click again to disconnect" : "Disconnect…"}
-          </button>
-        </div>
-      ) : null}
+    <div className="setting" ref={section}>
+      <span className="setting-name">OneCLI</span>
       {signIn ? (
         <div className="row-note">
           <Dots />
@@ -209,7 +212,10 @@ function Onecli({ state, onError }: { state: UiState; onError: (text: string) =>
       ) : !account ? (
         <>
           {state.onecli ? (
-            <span className="hint is-error">You're signed out of OneCLI. Machines keep their sessions until they run out.</span>
+            <div className="mcp-buttons">
+              <span className="hint is-error">You're signed out of OneCLI. Machines keep their sessions until they run out.</span>
+              {signOut}
+            </div>
           ) : null}
           <button
             className="btn btn-sm btn-outline"
@@ -229,59 +235,57 @@ function Onecli({ state, onError }: { state: UiState; onError: (text: string) =>
             )}
           </button>
         </>
-      ) : state.onecli ? null : (
+      ) : (
         <>
-          {who ? <span className="setting-value">{who}</span> : null}
-          {vaults.length > 1 ? (
+          <div className="mcp-buttons">
+            {who ? <span className="setting-value">{who}</span> : null}
+            {signOut}
+          </div>
+          {vaults.length ? (
             <div className="pick pick-checklist" role="radiogroup" aria-label="Vault">
               <div className="pick-scroll">
-                {vaults.map((v) => (
-                  <div
-                    key={v.id}
-                    role="radio"
-                    tabIndex={0}
-                    aria-checked={v.id === vault?.id}
-                    className={`pick-option${v.id === vault?.id ? " is-active" : ""}`}
-                    onClick={() => setPicked(v.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === " " || e.key === "Enter") {
-                        e.preventDefault();
-                        setPicked(v.id);
-                      }
-                    }}
-                  >
-                    <span className="pick-text">
-                      <span className="pick-title">
-                        <span className="pick-name" title={v.name}>
-                          {v.name}
-                        </span>
-                        <span className="caption">
-                          {v.serviceCount} {v.serviceCount === 1 ? "service" : "services"}
+                {vaults.map((v) => {
+                  const active = v.id === state.onecli?.vault;
+                  const choose = () => !busy && !active && run(call("connect_onecli", { vault: v.id }));
+                  return (
+                    <div
+                      key={v.id}
+                      role="radio"
+                      tabIndex={0}
+                      aria-checked={active}
+                      aria-disabled={busy}
+                      className={`pick-option${active ? " is-active" : ""}`}
+                      onClick={choose}
+                      onKeyDown={(e) => {
+                        if (e.key === " " || e.key === "Enter") {
+                          e.preventDefault();
+                          choose();
+                        }
+                      }}
+                    >
+                      <span className="pick-text">
+                        <span className="pick-title">
+                          <span className="pick-name" title={v.name}>
+                            {v.name}
+                          </span>
+                          <button
+                            className="btn btn-link vault-services"
+                            title="Manage this vault's services in OneCLI"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              call("open_onecli_vault", { vault: v.id }).catch((err) => onError(errorText(err)));
+                            }}
+                            onKeyDown={(e) => e.stopPropagation()}
+                          >
+                            {v.serviceCount} {v.serviceCount === 1 ? "service" : "services"} ↗
+                          </button>
                         </span>
                       </span>
-                    </span>
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             </div>
-          ) : null}
-          {vaults.length ? (
-            <button
-              className="btn btn-sm btn-outline"
-              disabled={busy || !vault}
-              aria-busy={busy}
-              onClick={() => vault && run(call("connect_onecli", { vault: vault.id }))}
-            >
-              {busy ? (
-                <>
-                  <Dots /> Connecting…
-                </>
-              ) : vault ? (
-                `Connect · ${vault.name}`
-              ) : (
-                "Connect"
-              )}
-            </button>
           ) : null}
         </>
       )}
@@ -294,9 +298,15 @@ function Onecli({ state, onError }: { state: UiState; onError: (text: string) =>
         ) : view && !view.installed ? (
           "The machine holds a session token, never your key. Install OneCLI with the line above"
         ) : state.onecli ? (
-          "Disconnecting ends every machine's session"
+          vaults.length > 1 ? (
+            "Machines switch vault as they next run. Signing out takes every machine off OneCLI: its agents go back to their own sign-in"
+          ) : (
+            "Signing out takes every machine off OneCLI: its agents go back to their own sign-in"
+          )
         ) : account && !vaults.length ? (
           "Your OneCLI sign-in reaches no vault"
+        ) : account ? (
+          "Pick a vault to connect. The machine holds a session token, never your key"
         ) : (
           "The machine holds a session token, never your key"
         )}

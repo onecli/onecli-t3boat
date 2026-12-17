@@ -30,6 +30,8 @@ const T3_ORIGIN = "http://127.0.0.1:3773";
 const SETTINGS_PATH = join(HOME, ".t3", "userdata", "settings.json");
 // provision.sh's: Claude with Boat's Claude credential.
 const CLAUDE_LAUNCHER = join(HOME, ".t3boat", "claude");
+// provision.sh's: Codex through the OneCLI gateway while a session is attached.
+const CODEX_LAUNCHER = join(HOME, ".t3boat", "codex");
 // A OneCLI agent session t3boat attached to this machine: the gateway's address and the session's
 // token, which the launcher gives Claude. No key of the user's is in it.
 const ONECLI_ENV_PATH = join(HOME, ".t3boat", "onecli.env");
@@ -505,7 +507,13 @@ function onecliAttached() {
  */
 function routeClaude() {
   if (claudeRouting) return;
-  if (onecliAttached()) {
+  const onecli = onecliAttached();
+  try {
+    setBinary("codex", CODEX_LAUNCHER, onecli, "Codex", "a OneCLI session");
+  } catch (e) {
+    log("Codex binary path not set", e.message);
+  }
+  if (onecli) {
     claudeRoutedAt = Date.now();
     try {
       setClaudeBinary(true, "a OneCLI session");
@@ -533,6 +541,11 @@ function routeClaude() {
 }
 
 function setClaudeBinary(launcher, source) {
+  setBinary("claudeAgent", CLAUDE_LAUNCHER, launcher, "Claude", source);
+}
+
+/** Points T3's default `instance` of an agent at its launcher, or back to its own binary. */
+function setBinary(instance, launcherPath, launcher, agent, source) {
   let settings = {};
   let mode = 0o600;
   try {
@@ -542,15 +555,15 @@ function setClaudeBinary(launcher, source) {
     if (e.code !== "ENOENT") throw e;
   }
   const instances = settings.providerInstances ?? {};
-  const claude = instances.claudeAgent ?? { driver: "claudeAgent" };
-  const { binaryPath, ...config } = claude.config ?? {};
-  if (launcher ? binaryPath : binaryPath !== CLAUDE_LAUNCHER) return;
-  instances.claudeAgent = { ...claude, config: launcher ? { ...config, binaryPath: CLAUDE_LAUNCHER } : config };
+  const current = instances[instance] ?? { driver: instance };
+  const { binaryPath, ...config } = current.config ?? {};
+  if (launcher ? binaryPath : binaryPath !== launcherPath) return;
+  instances[instance] = { ...current, config: launcher ? { ...config, binaryPath: launcherPath } : config };
   settings.providerInstances = instances;
   // Renamed into place: T3 never reads it half written.
   writeFileSync(`${SETTINGS_PATH}.t3boat`, JSON.stringify(settings, null, 2), { mode });
   renameSync(`${SETTINGS_PATH}.t3boat`, SETTINGS_PATH);
-  log(launcher ? `Claude starts with ${source}` : "Claude starts on its own");
+  log(launcher ? `${agent} starts with ${source}` : `${agent} starts on its own`);
 }
 
 async function tick() {

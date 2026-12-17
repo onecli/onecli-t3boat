@@ -160,6 +160,8 @@ export interface Commands {
   get_onecli: [undefined, OnecliView]; // asks the OneCLI command line tool: about a second
   sign_in_onecli: [undefined, boolean]; // resolves once approved in the browser; false: cancelled
   cancel_onecli_sign_in: [undefined, void];
+  sign_out_onecli: [undefined, void]; // disconnects first: every machine comes off OneCLI
+  open_onecli_vault: [{ vault: string }, void]; // its services page in the OneCLI dashboard
   connect_onecli: [{ vault?: string }, OnecliLink]; // vault: an id from `vaults`; left out: the only one
   disconnect_onecli: [undefined, void]; // every machine comes off OneCLI
   use_onecli: [{ id: string }, void]; // also starts a new session after one was ended
