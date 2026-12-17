@@ -75,7 +75,7 @@ const ONECLI_VAULTS = [
   { id: "vlt_dana", name: "Dana Cohen", serviceCount: 0 },
 ];
 const ONECLI_LINK: OnecliLink = { vault: "vlt_acme", vaultName: "Acme" };
-const ONECLI_SIGN_IN = { url: "https://app.onecli.sh/cli?code=kq7m2xwd", code: "KQ7M-2XWD" };
+const ONECLI_SIGN_IN = { code: "3f9a-01bc" };
 const ONECLI_CONNECTED = !!ONECLI?.startsWith("connected");
 /** While OneCLI is connected: one machine on it, one whose session was ended there, one that couldn't get its session. */
 const ONECLI_SEED: Record<string, MachineView["onecli"]> =

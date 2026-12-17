@@ -74,7 +74,7 @@ pub enum Extended {
 }
 
 /// A browser sign-in the CLI waits on: the page that completes it and the code that page shows.
-#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignIn {
     pub url: String,
     pub code: Option<String>,
@@ -244,7 +244,7 @@ impl PendingSignIn {
     }
 }
 
-/// A sign-in code as the approval page writes it: `ABCD-EFGH`.
+/// A sign-in code as the approval page writes it: `3f9a-01bc`.
 fn is_code(word: &str) -> bool {
     !word.is_empty() && word.len() <= 16 && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
@@ -448,7 +448,7 @@ case "$1 $2" in
     echo '{"id":"s1","ended":true}' ;;
   "login --use-only")
     [ -f "$d/no-server" ] && fail ERROR "could not reach OneCLI" 1
-    printf 'Open the sign-in link below. Check that the page shows this code:\n\n    ABCD-EFGH\n\nSign-in link:\nhttps://app.onecli.sh/cli?code=abcdefgh\n' >&2
+    printf 'Open the sign-in link below. Check that the page shows this code:\n\n    3f9a-01bc\n\nSign-in link:\nhttps://app.onecli.sh/auth/cli?code=3f9a01bc5d2e4f6a8b7c9d0e1f2a3b4c\n' >&2
     [ -f "$d/expired" ] && fail AUTH_REQUIRED "the sign-in link expired or was already used" 2
     echo '{"signed_in":true}' ;;
   *) exit 1 ;;
@@ -557,7 +557,10 @@ esac
         let (sign_in, pending) = onecli.start_sign_in().await.unwrap();
         assert_eq!(
             sign_in,
-            SignIn { url: "https://app.onecli.sh/cli?code=abcdefgh".into(), code: Some("ABCD-EFGH".into()) }
+            SignIn {
+                url: "https://app.onecli.sh/auth/cli?code=3f9a01bc5d2e4f6a8b7c9d0e1f2a3b4c".into(),
+                code: Some("3f9a-01bc".into()),
+            }
         );
         pending.wait().await.unwrap();
         assert_eq!(calls(&dir), ["login --use-only --no-open --json update=off skill=off"]);

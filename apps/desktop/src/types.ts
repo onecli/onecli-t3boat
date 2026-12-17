@@ -124,8 +124,8 @@ export interface UiState {
   mcp: Record<McpClient, boolean | null>;
   /** the vault OneCLI is connected on: new machines are put on it */
   onecli: OnecliLink | null;
-  /** while a OneCLI sign-in waits in the browser: its page and the code that page must show */
-  onecliSignIn: { url: string; code: string | null } | null;
+  /** while a OneCLI sign-in waits in the browser: the code its page must show */
+  onecliSignIn: { code: string | null } | null;
 }
 
 export interface MachineDetails {

@@ -93,8 +93,14 @@ struct UiState {
     mcp: McpStatus,
     /// The vault OneCLI is connected on: new machines are put on it.
     onecli: Option<OnecliLink>,
-    /// While a OneCLI sign-in waits in the browser: its page, and the code that page must show.
-    onecli_sign_in: Option<crate::onecli::SignIn>,
+    /// While a OneCLI sign-in waits in the browser: the code its page must show.
+    onecli_sign_in: Option<OnecliSignIn>,
+}
+
+/// A OneCLI sign-in that waits in the browser. Its link stays out of the panel: the app opens it.
+#[derive(Clone, Serialize, PartialEq)]
+struct OnecliSignIn {
+    code: Option<String>,
 }
 
 impl Ui {
@@ -116,7 +122,7 @@ impl Ui {
             sizes: SIZES,
             mcp: self.mcp.lock().unwrap().clone(),
             onecli: app.as_ref().and_then(|a| a.shared.onecli.link()),
-            onecli_sign_in: app.as_ref().and_then(|a| a.onecli_sign_in()),
+            onecli_sign_in: app.as_ref().and_then(|a| a.onecli_sign_in()).map(|s| OnecliSignIn { code: s.code }),
         }
     }
 }
@@ -440,7 +446,7 @@ async fn get_onecli(ui: State<'_, Ui>) -> Res<OnecliView> {
 
 /// Runs OneCLI's browser sign-in and opens its page; resolves true once the user confirmed there
 /// (the CLI waits five minutes), false when cancelled. `UiState.onecliSignIn` has the code that
-/// page must show meanwhile.
+/// page must show meanwhile. Fails when the page could not be opened.
 #[tauri::command]
 async fn sign_in_onecli(ui: State<'_, Ui>) -> Res<bool> {
     ui.app()?.sign_in_onecli().await.map_err(onecli_err)

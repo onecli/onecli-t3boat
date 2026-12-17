@@ -1033,7 +1033,8 @@ impl App {
     /// there, which the CLI waits five minutes for, or false when it was cancelled. Meanwhile
     /// `onecli_sign_in` has the code that page must show. Only for a CLI that is signed out:
     /// signing in again would replace the device key the user already has. The key it asks for
-    /// may only start agent sessions.
+    /// may only start agent sessions. A page that cannot be opened ends it: the panel shows the
+    /// code, never the link, so the sign-in could only run out.
     pub async fn sign_in_onecli(&self) -> Result<bool> {
         let Ok(_one) = self.onecli_signing_in.try_lock() else {
             bail!("a OneCLI sign-in already waits in the browser");
@@ -1043,8 +1044,8 @@ impl App {
             bail!("OneCLI is signed in already");
         }
         let (sign_in, pending) = cli.start_sign_in().await?;
-        if let Err(e) = open_url(&sign_in.url) {
-            tracing::warn!("opening OneCLI's sign-in page: {e:#}");
+        if open_url(&sign_in.url).is_err() {
+            bail!("could not open OneCLI's sign-in page: run `onecli login` in a terminal instead");
         }
         /// Shown until it is confirmed or given up, or the call that waits on it is dropped.
         struct Shown<'a>(&'a App);

@@ -85,9 +85,9 @@ interface UiState {
   onecli: { vault: string; vaultName: string } | null;
                                    // the vault OneCLI is connected on (Settings → "OneCLI"); null = not connected.
                                    // New machines are put on it, and the others can be (use_onecli)
-  onecliSignIn: { url: string; code: string | null } | null;
-                                   // while a OneCLI browser sign-in waits to be confirmed: its page, and the
-                                   // code that page must show ("Check that the page shows …"), with
+  onecliSignIn: { code: string | null } | null;
+                                   // while a OneCLI browser sign-in waits to be confirmed: the code its page
+                                   // must show ("Check that the page shows …"), with
                                    // Cancel → cancel_onecli_sign_in
 }
 ```
@@ -148,7 +148,7 @@ interface OnecliView {
 | `get_machine_details` | `{ id }` | → `MachineDetails`; should work while asleep (from cache / Boat API, without waking it). Rejection = toast, last data stays |
 | `add_mcp` | `{ client }` | `"claudeCode" \| "codex"`: registers t3boat as an MCP server in that CLI's config so its agents can control t3boat; resolves when done, then `UiState.mcp[client]` is `true` |
 | `get_onecli` | – | → `OnecliView` |
-| `sign_in_onecli` | – | starts OneCLI's browser sign-in and opens its page; `UiState.onecliSignIn` has the code meanwhile. Resolves `true` once the user confirmed there, `false` when cancelled; the CLI gives up after 5 min, then it rejects. Rejects with "OneCLI is signed in already" if it is |
+| `sign_in_onecli` | – | starts OneCLI's browser sign-in and opens its page; `UiState.onecliSignIn` has the code meanwhile. Resolves `true` once the user confirmed there, `false` when cancelled; the CLI gives up after 5 min, then it rejects. Rejects with "OneCLI is signed in already" if it is, and when its page could not be opened |
 | `cancel_onecli_sign_in` | – | gives up the sign-in waiting in the browser (`onecliSignIn`) |
 | `connect_onecli` | `{ vault? }` | `vault`: an id from `OnecliView.vaults`, left out = the only one. → `{ vault, vaultName }`, then `UiState.onecli` |
 | `disconnect_onecli` | – | every machine comes off OneCLI and its session is ended; the CLI stays signed in. UI must confirm first |
